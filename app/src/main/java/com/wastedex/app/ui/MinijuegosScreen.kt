@@ -11,6 +11,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -26,10 +28,26 @@ import com.wastedex.app.CategoriesStore
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MinijuegosScreen(store: CategoriesStore, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
-    var juegoAbierto by remember { mutableStateOf<Int?>(null) }
+    // rememberSaveable: si giras el teléfono a mitad de un juego, sigues dentro del juego.
+    var juegoAbierto by rememberSaveable { mutableStateOf<Int?>(null) }
+    // Cada vez que se abre un juego se usa un ViewModel nuevo (partida nueva);
+    // al rotar se reutiliza el mismo porque `sesion` también se guarda.
+    var sesion by rememberSaveable { mutableIntStateOf(0) }
     var scores by remember { mutableStateOf(listOf(1, 2, 3).map { store.highScore(it) }) }
 
+    val cerrarJuego = {
+        juegoAbierto = null
+        scores = listOf(1, 2, 3).map { store.highScore(it) }
+    }
+    val abrir = { n: Int -> sesion++; juegoAbierto = n }
+
+    when (juegoAbierto) {
+        1 -> { Minijuego1(viewModel(key = "juego1-$sesion"), cerrarJuego); return }
+        2 -> { Minijuego2(viewModel(key = "juego2-$sesion"), cerrarJuego); return }
+        3 -> { Minijuego3(viewModel(key = "juego3-$sesion"), cerrarJuego); return }
+    }
+
+    BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -67,31 +85,18 @@ fun MinijuegosScreen(store: CategoriesStore, onBack: () -> Unit) {
             MinijuegoCard(
                 "Minijuego 1", "Clasifica residuos en su lugar", Icons.Filled.Inventory2,
                 listOf(Color(0xFF30C771), Color(0xFF17A1EB)), scores[0]
-            ) { juegoAbierto = 1 }
+            ) { abrir(1) }
             MinijuegoCard(
                 "Minijuego 2", "Adivina fotos de tu WasteDex", Icons.Filled.PhotoLibrary,
                 listOf(Color(0xFFFCA838), Color(0xFFF76B47)), scores[1]
-            ) { juegoAbierto = 2 }
+            ) { abrir(2) }
             MinijuegoCard(
                 "Minijuego 3", "Memorama de reciclaje", Icons.Filled.AutoAwesome,
                 listOf(Color(0xFF7D85F7), Color(0xFF42BAE6)), scores[2]
-            ) { juegoAbierto = 3 }
+            ) { abrir(3) }
         }
     }
 
-    // Placeholder: aquí irían Minijuego1/2/3 (no incluidos, solo vistas principales).
-    juegoAbierto?.let { n ->
-        AlertDialog(
-            onDismissRequest = { juegoAbierto = null; scores = listOf(1, 2, 3).map { store.highScore(it) } },
-            confirmButton = {
-                TextButton(onClick = { juegoAbierto = null; scores = listOf(1, 2, 3).map { store.highScore(it) } }) {
-                    Text("Cerrar")
-                }
-            },
-            title = { Text("Minijuego $n") },
-            text = { Text("Pantalla del juego pendiente de portar.") }
-        )
-    }
 }
 
 @Composable

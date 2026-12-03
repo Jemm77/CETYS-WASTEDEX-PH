@@ -28,6 +28,12 @@ object Categorias {
         Categoria("Vidrio", R.drawable.res_vidrio, Color(0xFF00897B), R.drawable.mascota_elefante)
     )
 
+    /** Busca ignorando mayúsculas y acentos ("Baterias" == "Baterías"). */
     fun porNombre(nombre: String): Categoria? =
-        todas.firstOrNull { it.nombre.equals(nombre, ignoreCase = true) }
+        todas.firstOrNull { normalizar(it.nombre) == normalizar(nombre) }
+
+    private fun normalizar(s: String) =
+        java.text.Normalizer.normalize(s.trim(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .lowercase()
 }

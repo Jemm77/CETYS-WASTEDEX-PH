@@ -1,5 +1,6 @@
 package com.wastedex.app.ui
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -42,27 +43,78 @@ import androidx.compose.ui.unit.sp
 import com.wastedex.app.Categoria
 import com.wastedex.app.Categorias
 import com.wastedex.app.CategoriesStore
+import com.wastedex.app.ClasificadorResiduos
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+/**
+ * Estado de la pantalla de colección que no debe perderse al girar el teléfono:
+ * la foto en proceso, su clasificación, la hoja de confirmación y el detalle abierto.
+ */
+class CollectionVM(app: Application) : AndroidViewModel(app) {
+    var imagen by mutableStateOf<Bitmap?>(null); private set
+    var clasificacion by mutableStateOf(""); private set
+    var processing by mutableStateOf(false); private set
+    var showConfirm by mutableStateOf(false); private set
+    var ultimaFueCamara by mutableStateOf(false); private set
+    var detalle by mutableStateOf<String?>(null)
+
+    /** Clasifica la foto con el modelo TensorFlow Lite (assets/model.tflite). */
+    fun clasificar(bmp: Bitmap, desdeCamara: Boolean, onListo: (String) -> Unit) {
+        imagen = bmp
+        ultimaFueCamara = desdeCamara
+        processing = true
+        viewModelScope.launch {
+            val resultado = withContext(Dispatchers.Default) {
+                runCatching { ClasificadorResiduos.get(getApplication()).clasificar(bmp) }
+            }
+            clasificacion = resultado.getOrNull()?.categoria.orEmpty()
+            processing = false
+            resultado.getOrNull()?.let { onListo("${it.categoria} (${(it.confianza * 100).roundToInt()}%)") }
+            showConfirm = true
+        }
+    }
+
+    /** Guarda la foto (archivo + registro en SQLite). Devuelve la categoría si coincide con una conocida. */
+    fun confirmar(store: CategoriesStore): Categoria? {
+        val match = Categorias.porNombre(clasificacion)
+        match?.let { store.unlock(it.nombre) }
+        val bmp = imagen
+        val etiqueta = clasificacion
+        if (bmp != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { WasteDexStorage.save(getApplication(), bmp, etiqueta) }
+            }
+        }
+        showConfirm = false
+        return match
+    }
+
+    fun reintentar() {
+        showConfirm = false
+        imagen = null
+    }
+}
 
 /** ContentView.swift: colección tipo "Pokédex" + botones para tomar/elegir foto. */
 @Composable
-fun CollectionScreen(store: CategoriesStore, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+fun CollectionScreen(store: CategoriesStore, onBack: () -> Unit, vm: CollectionVM = viewModel()) {
+    BackHandler(onBack = { vm.detalle = null; onBack() })
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val config = LocalConfiguration.current
     val isVertical = config.screenHeightDp > config.screenWidthDp
 
+    // Animaciones pasajeras: no hace falta conservarlas al rotar.
     var bannerText by remember { mutableStateOf<String?>(null) }
     var highlighted by remember { mutableStateOf<String?>(null) }
     var recentlyUnlocked by remember { mutableStateOf<String?>(null) }
-    var processing by remember { mutableStateOf(false) }
-    var imagen by remember { mutableStateOf<Bitmap?>(null) }
-    var clasificacion by remember { mutableStateOf("") }
-    var showConfirm by remember { mutableStateOf(false) }
-    var ultimaFueCamara by remember { mutableStateOf(false) }
-    var detalle by remember { mutableStateOf<Categoria?>(null) }
 
     fun mostrarBanner(texto: String) {
         scope.launch {
@@ -72,27 +124,16 @@ fun CollectionScreen(store: CategoriesStore, onBack: () -> Unit) {
         }
     }
 
-    // TODO: reemplazar por tu modelo (TensorFlow Lite) equivalente a clasificadorDeResiduo_1.mlmodel
-    fun clasificar(bmp: Bitmap) {
-        imagen = bmp
-        processing = true
-        scope.launch {
-            delay(1200)
-            clasificacion = Categorias.todas.random().nombre
-            processing = false
-            mostrarBanner("Clasificación: $clasificacion")
-            showConfirm = true
-        }
-    }
+    fun clasificar(bmp: Bitmap, desdeCamara: Boolean) =
+        vm.clasificar(bmp, desdeCamara) { mostrarBanner("Clasificación: $it") }
 
     val camara = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
-        if (bmp != null) { ultimaFueCamara = true; clasificar(bmp) }
+        if (bmp != null) clasificar(bmp, desdeCamara = true)
     }
     val galeria = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }?.let {
-                ultimaFueCamara = false
-                clasificar(it)
+                clasificar(it, desdeCamara = false)
             }
         }
     }
@@ -124,7 +165,7 @@ fun CollectionScreen(store: CategoriesStore, onBack: () -> Unit) {
                     highlighted = highlighted == cat.nombre,
                     recentlyUnlocked = recentlyUnlocked == cat.nombre
                 ) {
-                    if (desbloqueada) detalle = cat else mostrarBanner("Aún no has desbloqueado esta categoría.")
+                    if (desbloqueada) vm.detalle = cat.nombre else mostrarBanner("Aún no has desbloqueado esta categoría.")
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -154,7 +195,7 @@ fun CollectionScreen(store: CategoriesStore, onBack: () -> Unit) {
         }
 
         // Overlay "Clasificando..."
-        if (processing) {
+        if (vm.processing) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center
@@ -171,31 +212,28 @@ fun CollectionScreen(store: CategoriesStore, onBack: () -> Unit) {
         }
     }
 
-    if (showConfirm) {
+    if (vm.showConfirm) {
         ConfirmClassificationSheet(
-            image = imagen,
-            classification = clasificacion.ifEmpty { null },
+            image = vm.imagen,
+            classification = vm.clasificacion.ifEmpty { null },
             onConfirm = {
-                Categorias.porNombre(clasificacion)?.let { match ->
-                    val yaEstaba = match.nombre in store.unlocked
+                val yaEstaba = Categorias.porNombre(vm.clasificacion)?.nombre in store.unlocked
+                vm.confirmar(store)?.let { match ->
                     scope.launch { highlighted = match.nombre; delay(1200); highlighted = null }
                     if (!yaEstaba) {
-                        store.unlock(match.nombre)
                         scope.launch { recentlyUnlocked = match.nombre; delay(900); recentlyUnlocked = null }
                     }
                 }
-                imagen?.let { runCatching { WasteDexStorage.save(context, it, clasificacion) } }
-                showConfirm = false
             },
             onRetake = {
-                showConfirm = false
-                imagen = null
-                if (ultimaFueCamara) camara.launch(null)
+                val repetirCamara = vm.ultimaFueCamara
+                vm.reintentar()
+                if (repetirCamara) camara.launch(null)
             }
         )
     }
 
-    detalle?.let { CategoryDetailSheet(it, onDismiss = { detalle = null }) }
+    vm.detalle?.let(Categorias::porNombre)?.let { CategoryDetailSheet(it, onDismiss = { vm.detalle = null }) }
 }
 
 @Composable

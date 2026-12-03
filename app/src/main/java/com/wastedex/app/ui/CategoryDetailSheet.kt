@@ -15,8 +15,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,8 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wastedex.app.Categoria
+import com.wastedex.app.Compartir
+import com.wastedex.app.data.WasteDexDb
 import kotlinx.coroutines.delay
-import java.io.File
 
 /** CategoryDetailView.swift: ficha, cuento ecológico y galería de fotos. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -41,8 +44,9 @@ fun CategoryDetailSheet(categoria: Categoria, onDismiss: () -> Unit) {
     var cuento by remember { mutableStateOf("") }
     var cargandoCuento by remember { mutableStateOf(true) }
     var errorCuento by remember { mutableStateOf(false) }
-    var gallery by remember { mutableStateOf<List<File>>(emptyList()) }
-    var fotoABorrar by remember { mutableStateOf<File?>(null) }
+    var gallery by remember { mutableStateOf<List<WasteDexDb.Foto>>(emptyList()) }
+    // Se guarda el id (no el objeto) para que el diálogo de borrar siga abierto al rotar.
+    var fotoABorrarId by rememberSaveable { mutableStateOf<Long?>(null) }
     var recarga by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(categoria, recarga) {
@@ -133,7 +137,8 @@ fun CategoryDetailSheet(categoria: Categoria, onDismiss: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         userScrollEnabled = false
                     ) {
-                        items(gallery, key = { it.absolutePath }) { file ->
+                        items(gallery, key = { it.id }) { foto ->
+                            val file = foto.file
                             Box(Modifier.height(92.dp).clip(RoundedCornerShape(12.dp))) {
                                 val bmp = remember(file) { BitmapFactory.decodeFile(file.path) }
                                 if (bmp != null) {
@@ -142,7 +147,12 @@ fun CategoryDetailSheet(categoria: Categoria, onDismiss: () -> Unit) {
                                     Box(Modifier.fillMaxSize().background(Color.Gray.copy(alpha = 0.2f)))
                                 }
                                 IconButton(
-                                    onClick = { fotoABorrar = file },
+                                    onClick = { Compartir.foto(context, file, foto.categoria) },
+                                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(30.dp)
+                                        .background(Color(0xFF007AFF).copy(alpha = 0.9f), CircleShape)
+                                ) { Icon(Icons.Filled.Share, "Compartir", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                                IconButton(
+                                    onClick = { fotoABorrarId = foto.id },
                                     modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(30.dp)
                                         .background(Color.Red.copy(alpha = 0.9f), CircleShape)
                                 ) { Icon(Icons.Filled.Delete, "Borrar", tint = Color.White, modifier = Modifier.size(16.dp)) }
@@ -155,19 +165,19 @@ fun CategoryDetailSheet(categoria: Categoria, onDismiss: () -> Unit) {
         }
     }
 
-    fotoABorrar?.let { target ->
+    gallery.firstOrNull { it.id == fotoABorrarId }?.let { target ->
         AlertDialog(
-            onDismissRequest = { fotoABorrar = null },
+            onDismissRequest = { fotoABorrarId = null },
             title = { Text("¿Quieres borrar esta foto?") },
             text = { Text("Esta acción no se puede deshacer.") },
             confirmButton = {
                 TextButton(onClick = {
-                    target.delete()
+                    WasteDexStorage.delete(context, target)
                     gallery = WasteDexStorage.gallery(context, categoria.nombre)
-                    fotoABorrar = null
+                    fotoABorrarId = null
                 }) { Text("Borrar", color = Color.Red) }
             },
-            dismissButton = { TextButton(onClick = { fotoABorrar = null }) { Text("Cancelar") } }
+            dismissButton = { TextButton(onClick = { fotoABorrarId = null }) { Text("Cancelar") } }
         )
     }
 }
