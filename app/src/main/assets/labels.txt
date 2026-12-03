@@ -1,0 +1,13 @@
+Basura
+Baterias
+Biologico
+Calzado
+Carton
+Electronicos
+Foco
+Metal
+Papel
+Plastico
+Ropa
+Toxico
+Vidrio
